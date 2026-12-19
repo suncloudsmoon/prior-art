@@ -26,6 +26,8 @@ asked=$wrote.asked
 
 if [ "$1" = mark ]; then
   path=$(field file_path)
+  # Codex sends a patch instead. shortcut: only its first file counts, read every File: line if mixed patches matter.
+  [ -n "$path" ] || { path=${input#*'File: '}; path=${path%%'\n'*}; }
   mark=$wrote
   case $path in
     *.md|*.mdx)
@@ -53,4 +55,5 @@ else exit 0
 fi
 rm -f "$wrote" "$planned"
 : > "$asked"
-cat "${0%/*}/$check.json"
+# Only Codex sets PLUGIN_ROOT, and it takes a stop check only as a block decision.
+cat "${0%/*}/$check${PLUGIN_ROOT:+.codex}.json"

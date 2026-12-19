@@ -18,11 +18,14 @@ def hook_config(event):
     return entry, hook
 
 
-def run_hook(event, plugin_root=ROOT, path=None, data_dir=None, **fields):
-    """Run the hook as Claude Code does on macOS/Linux: substitute ${CLAUDE_PLUGIN_ROOT}, then `sh -c` from the user's project with hook input on stdin."""
+def run_hook(event, plugin_root=ROOT, path=None, data_dir=None, codex=False, **fields):
+    """Run the hook as Claude Code does on macOS/Linux: substitute ${CLAUDE_PLUGIN_ROOT}, then `sh -c` from the user's project with hook input on stdin.
+    Codex also sets PLUGIN_ROOT."""
     _, hook = hook_config(event)
     command = hook["command"].replace("${CLAUDE_PLUGIN_ROOT}", str(plugin_root))
-    env = {**os.environ, **({"PATH": path} if path else {}), **({"CLAUDE_PLUGIN_DATA": data_dir} if data_dir else {})}
+    env = {k: v for k, v in os.environ.items() if k != "PLUGIN_ROOT"}
+    env.update({**({"PATH": path} if path else {}), **({"CLAUDE_PLUGIN_DATA": data_dir} if data_dir else {}),
+                **({"PLUGIN_ROOT": str(plugin_root)} if codex else {})})
     with tempfile.TemporaryDirectory() as project:
         return subprocess.run(
             ["/bin/sh", "-c", command],
@@ -83,19 +86,21 @@ class StopCheckTests(unittest.TestCase):
         self.addCleanup(data.cleanup)
         self.data_dir = data.name
 
-    def fire(self, event, path=None, **fields):
-        return run_hook(event, path=path, data_dir=self.data_dir, session_id="session-1", **fields)
+    def fire(self, event, path=None, codex=False, **fields):
+        return run_hook(event, path=path, data_dir=self.data_dir, codex=codex, session_id="session-1", **fields)
 
     def write(self, file_path="/project/app.py", **fields):
         result = self.fire("PostToolUse", tool_name="Write", tool_input={"file_path": file_path, "content": "x = 1\n"}, **fields)
         self.assert_silent(result)
 
-    def assert_asks(self, result, event, check="stop-check.md"):
+    def assert_asks(self, result, event, check="stop-check.md", codex=False):
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(json.loads(result.stdout), {"hookSpecificOutput": {
-            "hookEventName": event,
-            "additionalContext": (ROOT / "hooks" / check).read_text(encoding="utf-8")}},
-            f"hook output is stale: run `python3 hooks/build.py` after editing {check}")
+        text = (ROOT / "hooks" / check).read_text(encoding="utf-8")
+        # Codex takes a stop check only as a block decision.
+        expected = {"decision": "block", "reason": text} if codex else {"hookSpecificOutput": {
+            "hookEventName": event, "additionalContext": text}}
+        self.assertEqual(json.loads(result.stdout), expected,
+                         f"hook output is stale: run `python3 hooks/build.py` after editing {check}")
 
     def assert_silent(self, result):
         self.assertEqual((result.returncode, result.stdout), (0, ""), result.stderr)
@@ -173,6 +178,21 @@ class StopCheckTests(unittest.TestCase):
     def test_code_that_mentions_hook_fields_does_not_confuse_the_check(self):
         tricky = 'print({"session_id": "../../etc", "agent_id": "x", "file_path": "notes.md"})\n'
         self.assert_silent(self.fire("PostToolUse", tool_name="Write", tool_input={"content": tricky, "file_path": "/project/app.py"}))
+        self.assert_asks(self.fire("Stop", stop_hook_active=False), "Stop")
+
+    def test_codex_gets_the_check_as_a_block_decision(self):
+        self.write()
+        self.assert_asks(self.fire("Stop", codex=True, stop_hook_active=False), "Stop", codex=True)
+        self.assert_silent(self.fire("Stop", codex=True, stop_hook_active=True))
+        self.write("/project/docs/plans/chat.md", agent_id="agent-7")
+        self.assert_asks(self.fire("SubagentStop", codex=True, stop_hook_active=False, agent_id="agent-7"),
+                         "SubagentStop", "plan-check.md", codex=True)
+
+    def test_codex_patches_count_by_the_file_they_touch(self):
+        patch = "*** Begin Patch\n*** Update File: {}\n@@\n-a = 1\n+a = 2\n*** End Patch\n"
+        self.assert_silent(self.fire("PostToolUse", tool_name="apply_patch", tool_input={"command": patch.format("docs/plan.md")}))
+        self.assert_asks(self.fire("Stop", stop_hook_active=False), "Stop", "plan-check.md")
+        self.assert_silent(self.fire("PostToolUse", tool_name="apply_patch", tool_input={"command": patch.format("src/app.py")}))
         self.assert_asks(self.fire("Stop", stop_hook_active=False), "Stop")
 
     def test_runs_with_only_basic_shell_tools(self):

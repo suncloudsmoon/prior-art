@@ -16,3 +16,7 @@ for source, event, name in (
     text = (here / source).read_text(encoding="utf-8")
     payload = {"hookSpecificOutput": {"hookEventName": event, "additionalContext": text}}
     (here / name).write_text(json.dumps(payload) + "\n", encoding="ascii")
+    if event.endswith("Stop"):
+        # Codex rejects hookSpecificOutput on Stop hooks; stop-check.sh picks these when PLUGIN_ROOT is set.
+        codex = {"decision": "block", "reason": text}
+        (here / name.replace(".json", ".codex.json")).write_text(json.dumps(codex) + "\n", encoding="ascii")

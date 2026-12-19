@@ -6,7 +6,7 @@ How to capture reference UI into `.ref/` so it's actually useful later.
 - [Brand starter map](#brand-starter-map)
 - [What to capture per brand](#what-to-capture-per-brand)
 - [Using harvest.py](#using-harvestpy)
-- [When Bash has no network: WebFetch fallback](#webfetch-fallback)
+- [When the script has no network: fetch-tool fallback](#fetch-tool-fallback)
 - [Screenshots](#screenshots)
 - [JS-heavy sites](#js-heavy-sites)
 - [Curating tokens.md](#curating-tokensmd)
@@ -66,14 +66,16 @@ python3 <skill-dir>/scripts/harvest.py <url> [--name NAME] [--out .ref] [--max-a
 - It is stdlib-only Python; no installs needed.
 - Failures of individual assets are normal (CDN auth, 403s) — check MANIFEST.md, only re-try what matters.
 
-## WebFetch fallback
+## Fetch-tool fallback
 
-If `harvest.py` can't reach the network (sandboxed Bash, blocked egress), do the same job manually:
+If `harvest.py` can't reach the network (sandboxed shell, blocked egress), do the same job manually with your fetch tool (WebFetch in Claude Code):
 
-1. WebFetch the page URL asking for the raw HTML/structure; save what you get to `.ref/<brand>/page.md` (or `.html` if you got markup).
-2. Find stylesheet URLs in the fetched content; WebFetch each and save under `css/`.
+1. Fetch the page URL asking for the raw HTML/structure; save what you get to `.ref/<brand>/page.md` (or `.html` if you got markup).
+2. Find stylesheet URLs in the fetched content; fetch each and save under `css/`.
 3. Extract tokens from that CSS into `tokens-raw.md` by hand (same categories as the script: custom properties, font stacks, colors).
-4. Note in MANIFEST.md that this was a WebFetch capture and screenshots/assets are missing.
+4. Note in MANIFEST.md that this was a fetch-tool capture and screenshots/assets are missing.
+
+Without a fetch tool (Codex has none), rerun `harvest.py` with network access, asking for approval if the sandbox requires it.
 
 A partial archive with honest MANIFEST notes beats no archive.
 

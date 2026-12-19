@@ -90,9 +90,9 @@ One run of the whole suite on the final tree (22 cases, Haiku): 21 score 1.00 wi
 
 ## Bundled tooling
 
-`scripts/harvest.py` — stdlib-only Python (no installs). Fetches a page, downloads its linked and `@import`ed stylesheets plus referenced fonts/images, rewrites URLs so the copy opens locally, extracts a raw token dump, and writes a manifest including anything that failed. Degrades gracefully: JS-heavy sites still yield their CSS and tokens, and the skill falls back to WebFetch when direct network access isn't available.
+`scripts/harvest.py` — stdlib-only Python (no installs). Fetches a page, downloads its linked and `@import`ed stylesheets plus referenced fonts/images, rewrites URLs so the copy opens locally, extracts a raw token dump, and writes a manifest including anything that failed. Degrades gracefully: JS-heavy sites still yield their CSS and tokens, and the skill falls back to a fetch tool (WebFetch in Claude Code) when direct network access isn't available.
 
-`hooks/build.py` — stdlib-only Python, for maintainers. Regenerates the six hook payloads from `hooks/library-first.md`, `hooks/stop-check.md` and `hooks/plan-check.md`. Run it after editing any of them; the tests fail until you do.
+`hooks/build.py` — stdlib-only Python, for maintainers. Regenerates the hook payloads (Claude Code's, plus `*.codex.json` stop checks for Codex) from `hooks/library-first.md`, `hooks/stop-check.md` and `hooks/plan-check.md`. Run it after editing any of them; the tests fail until you do.
 
 ## Development
 

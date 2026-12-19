@@ -31,7 +31,7 @@ Goal: fill `.ref/` with faithful copies of excellent reference UI, plus a curate
    ```bash
    python3 <skill-dir>/scripts/harvest.py https://linear.app --out .ref
    ```
-   It saves `page.html`, `css/`, `assets/` (fonts, images), auto-extracted `tokens-raw.md`, and a `MANIFEST.md`. Harvest the pages that matter for the task, not just the homepage (pricing, docs, app views). If the script can't reach the network, fall back to WebFetch — details in `references/ui-harvest.md`.
+   It saves `page.html`, `css/`, `assets/` (fonts, images), auto-extracted `tokens-raw.md`, and a `MANIFEST.md`. Harvest the pages that matter for the task, not just the homepage (pricing, docs, app views). If the script can't reach the network, fall back to a fetch tool such as WebFetch — details in `references/ui-harvest.md`.
 4. **Screenshot if you can.** If a browser tool is available (Playwright MCP, agent browser, `npx playwright screenshot`), capture rendered full-page shots into `.ref/<brand>/shots/` — for JS-heavy sites the rendered capture is the truthful reference, raw HTML is not.
 5. **Curate `tokens.md`** per brand from `tokens-raw.md` and the CSS — a structured token profile (color roles, type system with measured sizes, spacing scale, shape, elevation, motion), not a prose summary. Values are quoted from the harvested CSS; anything estimated is marked *(inferred)*. Template in `references/ui-harvest.md`.
 6. **Write `.ref/INVENTORY.md`** — the deliverable that makes the archive usable: a provenance header, a per-brand profile with adoption candidates tied to this project, a cross-brand comparison matrix, and a short direction proposal synthesizing what this project should take from the references. Template in `references/ui-harvest.md`.
