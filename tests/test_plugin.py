@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -85,6 +86,9 @@ class StopCheckTests(unittest.TestCase):
         data = tempfile.TemporaryDirectory()
         self.addCleanup(data.cleanup)
         self.data_dir = data.name
+        project = tempfile.TemporaryDirectory()
+        self.addCleanup(project.cleanup)
+        self.project = Path(project.name)
 
     def fire(self, event, path=None, codex=False, **fields):
         return run_hook(event, path=path, data_dir=self.data_dir, codex=codex, session_id="session-1", **fields)
@@ -92,6 +96,25 @@ class StopCheckTests(unittest.TestCase):
     def write(self, file_path="/project/app.py", **fields):
         result = self.fire("PostToolUse", tool_name="Write", tool_input={"file_path": file_path, "content": "x = 1\n"}, **fields)
         self.assert_silent(result)
+
+    def shell(self, command, writes=(), **fields):
+        """Announce a shell command to the hook, then change the files it writes, as the command itself would."""
+        self.assert_silent(self.fire("PreToolUse", tool_name="Bash", tool_input={"command": command}, **{"cwd": str(self.project), **fields}))
+        for name in writes:
+            file = self.project / name
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text("x = 1\n")
+
+    def existing(self, name):
+        """A project file last changed an hour ago."""
+        file = self.project / name
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text("x = 1\n")
+        an_hour_ago = time.time() - 3600
+        os.utime(file, (an_hour_ago, an_hour_ago))
+
+    def stop(self, event="Stop", **fields):
+        return self.fire(event, **{"stop_hook_active": False, "cwd": str(self.project), **fields})
 
     def assert_asks(self, result, event, check="stop-check.md", codex=False):
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -108,6 +131,8 @@ class StopCheckTests(unittest.TestCase):
     def test_hooks_are_wired_to_writes_and_stops(self):
         entry, _ = hook_config("PostToolUse")
         self.assertEqual(entry["matcher"], "Write|Edit|MultiEdit|NotebookEdit")
+        entry, hook = hook_config("PreToolUse")
+        self.assertEqual((entry["matcher"], hook["timeout"]), ("Bash", 10))
         for event in ("Stop", "SubagentStop"):
             self.assertNotIn("matcher", hook_config(event)[0])
 
@@ -195,6 +220,66 @@ class StopCheckTests(unittest.TestCase):
         self.assert_silent(self.fire("PostToolUse", tool_name="apply_patch", tool_input={"command": patch.format("src/app.py")}))
         self.assert_asks(self.fire("Stop", stop_hook_active=False), "Stop")
 
+    def test_a_patch_counts_every_file_it_writes(self):
+        def patch(*files):
+            body = "".join(f"*** {action} File: {name}\n" + ("" if action == "Delete" else "+a = 1\n") for action, name in files)
+            self.assert_silent(self.fire("PostToolUse", tool_name="apply_patch",
+                                         tool_input={"command": f"*** Begin Patch\n{body}*** End Patch\n"}))
+        patch(("Update", "docs/plan.md"), ("Add", "src/app.py"))
+        self.assert_asks(self.stop(), "Stop")
+        patch(("Update", "config.json"), ("Update", "docs/plan.md"))
+        self.assert_asks(self.stop(), "Stop", "plan-check.md")
+        patch(("Delete", "src/old.py"))
+        self.assert_silent(self.stop())
+
+    def test_code_written_by_a_shell_command_counts(self):
+        for command in (
+            "cat > src/app.py <<'EOF'\nprint(\"hi\")\nEOF",
+            "sed -i '' 's/a/b/' src/app.py",
+            "python3 - <<'PY'\nfrom pathlib import Path\np=Path(\"src/app.py\")\np.write_text(p.read_text().replace('a','b'))\nPY",
+            "cd src && printf 'a = 1' >app.py",
+            "cd src\ncat > app.py <<'EOF'\na = 1\nEOF",
+        ):
+            with self.subTest(command=command):
+                self.existing("src/app.py")
+                self.shell(command, writes=["src/app.py"])
+                self.assert_asks(self.stop(), "Stop")
+                self.assert_silent(self.stop(stop_hook_active=True))
+
+    def test_a_document_written_by_a_shell_command_counts(self):
+        project = self.project / "app"
+        project.mkdir()
+        self.shell("cat > ../engine/docs/specs/design.md <<'DOCUMENT_EOF'\n# Design\nDOCUMENT_EOF",
+                   writes=["engine/docs/specs/design.md"], cwd=str(project))
+        self.assert_asks(self.stop(cwd=str(project)), "Stop", "plan-check.md")
+        self.shell("cat >> .ref/prior-art/queues.md <<'EOF'\nnotes\nEOF", writes=[".ref/prior-art/queues.md"])
+        self.assert_silent(self.stop())
+
+    def test_a_shell_command_that_only_reads_does_not_count(self):
+        self.existing("src/app.py")
+        self.existing("docs/plan.md")
+        self.shell("cat src/app.py docs/plan.md && python3 src/app.py > build.log && echo '{}' > config.json",
+                   writes=["build.log", "config.json"])
+        self.assert_silent(self.stop())
+
+    def test_a_scratch_script_outside_the_project_does_not_count(self):
+        self.shell(f"cat > {self.project}/probe.py <<'EOF'\nprint(1)\nEOF", writes=["probe.py"], cwd="/work/app")
+        self.assert_silent(self.stop(cwd="/work/app"))
+
+    def test_shell_commands_are_forgotten_when_the_turn_ends(self):
+        self.shell("cat > app.py", writes=["app.py"])
+        self.assert_asks(self.stop(), "Stop")
+        self.shell("cat > app.py", writes=["app.py"])
+        self.assert_silent(self.stop(stop_hook_active=True))
+        self.existing("app.py")
+        self.shell("cat app.py")
+        self.assert_silent(self.stop())
+
+    def test_subagent_answers_for_its_own_shell_commands(self):
+        self.shell("cat > app.py", writes=["app.py"], agent_id="agent-7")
+        self.assert_silent(self.stop())
+        self.assert_asks(self.stop("SubagentStop", agent_id="agent-7"), "SubagentStop")
+
     def test_runs_with_only_basic_shell_tools(self):
         with tempfile.TemporaryDirectory() as bin_dir:
             for tool in ("sh", "cat", "mkdir", "rm"):
@@ -202,6 +287,8 @@ class StopCheckTests(unittest.TestCase):
             self.assert_silent(self.fire("PostToolUse", path=bin_dir, tool_name="Edit",
                                          tool_input={"file_path": "/project/app.py", "old_string": "a", "new_string": "b"}))
             self.assert_asks(self.fire("Stop", path=bin_dir, stop_hook_active=False), "Stop")
+            self.shell("cat > lib.py", writes=["lib.py"], path=bin_dir)
+            self.assert_asks(self.stop(path=bin_dir), "Stop")
 
 
 if __name__ == "__main__":
